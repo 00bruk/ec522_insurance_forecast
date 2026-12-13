@@ -1,0 +1,219 @@
+---
+title: "Where Are Car Insurance Prices Headed? A 6- and 12-Month Forecast"
+subtitle: "EC 522 Forecasting Project"
+author: "Bruk Esayas"
+date: "December 2026"
+format:
+  pdf:
+    geometry: margin=1in
+    fontsize: 11pt
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+library(tidyverse)
+library(knitr)
+library(fpp3)
+acc <- readRDS("results/accuracy.rds")
+dm <- readRDS("results/dm.rds")
+fin <- readRDS("results/final.rds")
+lab <- c(rw = "Random walk w/ drift", ets = "ETS", arima = "ARIMA",
+         combo = "ETS + ARIMA combo", regression = "Regression w/ predictors")
+```
+
+GitHub repo: <https://github.com/00bruk/ec522_insurance_forecast>
+
+# Executive Summary
+
+**The question.** A risk manager who works at a delivery company has to decide every year whether to lock in a multi-year car insurance policy or renew annually for their large fleet of vehicles. Locking in only makes sense if premiums are expected to rise. Renewing annually only makes sense if they are flat or decreasing. This report forecasts the U.S. consumer price index (CPI) for motor vehicle insurance 6 months (March 2027) and 12 months (September 2027) into the future.
+
+**The forecast.** Car insurance prices should stay relatively flat over the next six months and then go up a bit. The best-performing model forecasts the index at 844 in March 2027 (down 0.2% from September of 2026) and 854 in September 2027 (+1.0%). In other words, the price decrease in 2026 looks like it is ending, but the model does not see a return to the large (double-digit) increases of 2022–2024.
+
+**How sure are we.** Not super sure. The model's own 80% range for September 2027 is 825 to 884 (about −2.5% to +4.5%). But when I tested the models on data from 2018-2026, their actual errors were noticeably larger than the ranges suggested. This is mostly because nobody's model saw the surge from 2022-2024 coming. Based on that track record, a more honest 80% range for the 12-month forecast is roughly +/-8%, or about 785 to 925. The direction over the next year is genuinely uncertain.
+
+**The model.** The recommended model is a regression that uses what has been happening to the costs insurers pay out: car prices (both used and new), cost of repair and parts prices, medical prices, and how much people drive. When those things rise, premiums tend to follow months later, making it a solid predictor. This model had the smallest errors at both horizons (about 23% smaller than a simple trend at 6 months and 17% smaller at 12 months), although with only eight years of test data that isn't statistically significant.
+
+**Caveats.** Insurance prices just went through a weird cycle: a 60% jump from 2021 to early in 2025, followed by a decline in 2026. Models trained on history can be slow to catch turning points like these. Forecasts also assume no major shock will occur (like the one in 2020 from COVID premium refunds) in the next year.
+
+\newpage
+
+# The Forecasting Problem
+
+**Target.** CPI for motor vehicle insurance (BLS series CUUR0000SETE, U.S. city average, not seasonally adjusted, 1982–84 being the base year (=100)). It tracks what a typical household pays for car insurance. In September 2026 it was 846.1, which neabs insurance costs rughly 8.5 times what they did in the 1980s.
+
+**Decision-maker.** A risk manager with a large fleet of cars deciding whether or not to lock in a multi-year policy or to renew annually. If premiums are expected to rise over the next year, locking in a policy now makes the most sense, as it saves his company the most money; if they are expected to fall, renewing annually is the more rational choice.
+
+**Horizons.** 6 and 12 months ahead, matching the timing of a renewal decision. With data through September 2026, the forecasts are for March 2027 (6 months ahead) and September 2027 (12 months ahead).
+
+# Data
+
+## Target variable
+
+The target was downloaded from the BLS database (data.bls.gov) and covers January 1990 to September 2026 (441 months of data). Two steps were required to clean the data:
+
+1. Missing Months -  October and November 2025 were never published (during the federal shutdown). I filled them with a straight line between September and December 2025.
+
+2. Covid Refunds -  In April through June of 2020, people were driving much less, and insurance companies refunded premiums as a result of this. This shows up in the data as a 16% drop in the index that reversed by July. This was a one-time refund, and not a real change in the price of insurance, so I replaced those three months with a straight line between March and July 2020 (Figure 1). Leaving the dip in would make the model think that insurance prices can crash and fully rebound in a single quarter, which would widen intervals for no real reason.
+
+```{r}
+#| fig-cap: "Motor vehicle insurance CPI. Grey = raw data; blue = adjusted series used in all models."
+include_graphics("figures/fig_time.png")
+```
+
+## Transformations
+
+All the models work with the log(index). Insurance prices grow at a % rate, so logs turn that into a straight line trend and keep the size of shocks proportional to the price level. Forecasts are converted back to index levels at the end.
+
+Figure 2 shows the 12-month % change. Insurance inflation usually ran about 2–5% per year, until the 2022–2024 spike (more than 20% at the peak). In 2026 it went negative, so prices were lower than the year prior.
+
+```{r}
+#| fig-cap: "12-month percent change in the insurance CPI."
+include_graphics("figures/fig_growth.png")
+```
+
+## Seasonality and persistence
+
+```{r}
+#| fig-cap: "Seasonal plot of the monthly percent change."
+include_graphics("figures/fig_season.png")
+```
+
+The index has an obvious seasonal pattern: prices jump in October (up about 1.0% on average) and November (up 0.8%), compared to roughly 0.2% increase in a typical month. This likely reflects the timing of policy renewals. The models handle this either directly (ETS and ARIMA can include seasonal terms, and the data isn't seasonally adjusted) or by working with 12-month changes, which removes seasonality (the regression).
+
+```{r}
+#| fig-cap: "ACF of the monthly log change."
+include_graphics("figures/fig_acf.png")
+```
+
+Monthly changes are persistent: the autocorrelation is 0.47 at lag 1 and still above 0.2 out to a year, with a bump at lag 12 of 0.43 (seasonal pattern). When insurance inflation is high, it tends to stay high for a while, which is why models that factor in recent momentum (ARIMA, and the regression's 12-month change) should beat out a simple trend.
+
+## Predictors
+
+Insurers set the price premium to cover the expected costs of a claim, and they adjust with a lag because policies renew over 6–12 months and rate hikes require approval from the state. So anything that raises claim costs now should show up in the premnium's price later on. I pulled six monthly series from FRED (all seasonally adjusted):
+
+| Predictor | FRED ID | Why it should matter |
+|---|---|---|
+| Used car prices | CUSR0000SETA02 | Insurers pay market value for totaled or stolen cars |
+| New car prices | CUSR0000SETA01 | Same, for newer cars, and raises the value of the whole fleet on the road |
+| Repair & maintenance | CUSR0000SETD | The main cost of collision claims |
+| Parts & equipment | CUSR0000SETC | Replacement parts are a big share of repair bills |
+| Medical care | CPIMEDSL | Injury claims are paid at medical prices |
+| Vehicle miles traveled | TRFVOLUSM227SFWA | More driving means more accidents and claims |
+
+Each predictor enters as its 12-month log change. Real-time availability: the five CPI series are published on the same day as the target, so at the forecast origin the forecaster knows their values for the same month. Vehicle miles traveled comes out later, so it enters with an extra one-month lag. I originally planned to use auto theft data from the FBI, but monthly data isn't publicly available, so I dropped it.
+
+```{r}
+#| fig-cap: "Candidate predictors, 12-month percent change."
+include_graphics("figures/fig_predictors.png")
+```
+
+The predictors moved a lot over the sample. Used car prices jumped about 40% in 2021 during the chip shortage, repair costs rose sharply in 2022–2023, and miles driven collapsed in 2020 before recovering. Insurance prices followed with a lag: the big premium increases came in 2023–2024, after claim costs had already risen. That lag is exactly what the regression model tries to use.
+
+# Models
+
+I compare five models. All are re-estimated at every forecast origin.
+
+1. **Random walk with drift (benchmark).** Next year's log price = today's log price + the average monthly change so far. It's the natural bar for a trending price index: "prices keep growing at their usual rate." The drift is the sample mean of monthly log changes.
+2. **ETS (exponential smoothing).** Forecasts are a weighted average of past values, with more weight on recent months, plus a smoothed trend. Good at following a series whose growth rate drifts over time. The model form (error, trend, and seasonal type) is picked by AICc, and the smoothing parameters are estimated by maximum likelihood.
+3. **ARIMA.** Models the log change as depending on its own recent past and past shocks. Given how persistent insurance inflation is (Figure 4), this should help. The orders are picked by AICc using `ARIMA()` in fable, and the coefficients are estimated by maximum likelihood.
+4. **ETS + ARIMA combination.** A simple average of the two forecasts. Combinations tend to beat their parts because the models make different mistakes, and averaging cancels some of them out. No extra parameters to estimate.
+5. **Regression with predictors (direct).** For each horizon h, I regress the h-month-ahead log change in the insurance CPI on its own 12-month change and the 12-month changes in the six predictors, all measured at the forecast origin. Fitting a separate regression for each horizon means I never have to forecast the predictors themselves. Estimated by OLS on all data available at the origin; the intervals assume normal errors with the regression's residual standard deviation.
+
+# Evaluation
+
+## Design
+
+I use an expanding window TS-CV. The first forecast origin is June 2018, and each origin after that adds one month to the training data. I chose expanding over rolling because insurance pricing hasn't had an obvious structural break that would make old data useless, and more data helps pin down the long-run trend. Forecasts are evaluated at h = 6 and h = 12, the same horizons as the final forecast. The evaluation targets run from December 2018 (h = 6) or June 2019 (h = 12) through September 2026, which covers about the last 20% of the sample and includes the 2022–24 spike and the 2026 decline.
+
+Point forecasts are scored with RMSE and MAE (in percent). Intervals are scored with the coverage of the 80% and 95% intervals (should be close to 0.80 and 0.95) and the Winkler score for the 80% interval (interval width plus a penalty when the actual value falls outside; lower is better).
+
+## Results
+
+```{r}
+acc |>
+  mutate(model = lab[model]) |>
+  select(h, Model = model, RMSE, MAE, `80% cov.` = Cover80, `95% cov.` = Cover95, Winkler80) |>
+  kable(digits = 2, caption = "TS-CV accuracy (errors in %). Sorted by RMSE within each horizon.")
+```
+
+The regression with predictors is the best model at both horizons on RMSE and MAE. At 6 months its RMSE is 3.4% versus 4.4% for the random walk benchmark, and at 12 months it's 6.5% versus 7.9%. ETS, ARIMA, and their combination all land in between, only slightly better than the benchmark.
+
+The interval results are the weak spot for every model. The 80% intervals only contained the actual value 15–40% of the time, far below 80%. All the models were trained mostly on a calm period (2–8% annual increases) and then hit the biggest premium surge in decades, so their stated uncertainty was much too small. The regression's 12-month intervals were the worst calibrated (15% coverage), even though its point forecasts were the most accurate.
+
+```{r}
+#| fig-cap: "Forecast errors over the evaluation period (actual minus forecast, %)."
+include_graphics("figures/fig_cv_errors.png")
+```
+
+The errors show what happened: every model under-predicted throughout 2022–2024 (large positive errors) as premiums surged, and then over-predicted in 2026 once prices started falling. No model saw the turning points coming.
+
+## Is the best model significantly better than the benchmark?
+
+```{r}
+dm |>
+  mutate(best = lab[best]) |>
+  rename(Horizon = h, `Best model` = best, `DM stat` = DM, `p-value` = p_value) |>
+  kable(digits = 3, caption = "Diebold-Mariano test: best model vs. random walk with drift (squared error loss).")
+```
+
+The regression beats the benchmark in-sample, but the difference is not statistically significant (p = 0.19 at 6 months, p = 0.46 at 12 months). With only about 90 overlapping forecasts dominated by a single surge-and-decline episode, the test doesn't have much power. So the regression is the best choice on the evidence we have, but I can't rule out that its edge is luck.
+
+# Final Forecast
+
+I re-estimated every model on the full sample (January 1990 – September 2026) and forecast to March and September 2027. The preferred model is the one with the lowest 12-month RMSE in the TS-CV: the regression with predictors.
+
+```{r}
+fin$final |>
+  filter(model == fin$pref) |>
+  transmute(Month = format(as.Date(Month), "%b %Y"), Forecast = mean,
+            `80% interval` = sprintf("%.0f to %.0f", lo80, hi80),
+            `95% interval` = sprintf("%.0f to %.0f", lo95, hi95),
+            `% change vs Sep 2026` = pct_change) |>
+  kable(digits = 1, caption = "Final forecast (index level, 1982-84 = 100). Sep 2026 = 846.1.")
+```
+
+```{r}
+#| fig-cap: "Final forecast with 80% and 95% intervals."
+include_graphics("figures/fig_forecast.png")
+```
+
+The model expects the index to bottom out around March 2027 at about 844, essentially unchanged from September 2026, and then rise about 1% to 854 by September 2027. The path reflects the model balancing the recent decline in insurance prices (the 12-month change is currently −5%) against the cost of claims, which drives premiums over the longer run.
+
+The intervals shown are the model's own, and the evaluation showed they are too narrow. Based on the TS-CV errors (12-month RMSE of 6.5%), a realistic 80% range for September 2027 is roughly ±8% around the forecast, about 785 to 925.
+
+**What this means for the risk manager.** The forecast points to flat-to-slightly-rising premiums, not another surge. That favors renewing annually: there's no strong reason to lock in a multi-year policy at today's prices, which are still near record highs. However, the uncertainty is large and the main risk is on the upside (the last time claim costs rose, premiums jumped 60%). A reasonable approach is to renew annually but watch used car and repair prices; if they start climbing again, that's the signal to lock in.
+
+\newpage
+
+# Technical Appendix
+
+## All models' final forecasts
+
+```{r}
+fin$final |>
+  mutate(model = lab[model], Month = format(as.Date(Month), "%b %Y")) |>
+  select(Model = model, Month, Forecast = mean, lo80, hi80, lo95, hi95, `% chg` = pct_change) |>
+  kable(digits = 1, caption = "Final forecasts from every model.")
+```
+
+## Selected models
+
+```{r}
+fit <- readRDS("results/fit_full.rds")
+tibble(Model = c("ETS", "ARIMA"), Spec = c(format(fit$ets), format(fit$arima))) |>
+  kable(caption = "Model specifications chosen on the full sample.")
+```
+
+## STL decomposition
+
+```{r}
+#| fig-cap: "STL decomposition of log insurance CPI."
+include_graphics("figures/fig_stl.png")
+```
+
+## Reproducing the results
+
+See the README in the GitHub repository. `01_get_data.R` pulls the predictors from FRED once and saves them to `data/`; `02_analysis.R` reads only the saved files and produces every figure and table; `report.qmd` renders this PDF.

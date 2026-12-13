@@ -1,0 +1,64 @@
+---
+title: "EC 522 Project Proposal: Car Insurance Prices"
+author: "Bruk Esayas"
+date: "November 6, 2026"
+format:
+  pdf:
+    geometry: margin=0.85in
+    fontsize: 10pt
+execute:
+  echo: false
+  warning: false
+---
+
+**1. Target Variable** 
+The target variable I picked is the CPI for motor vehicle insurance prices. It uses United States city average non-seasonally adjusted data. It will track the price of the typical insurance premium that households will pay for their car insurance and how it changes across time. It has a starting period of 1982-1984 (index = 100, price level in base period). A value of 846.1, e.g., September 2026 value, means the price level of motor vehicle insurance is 8.461 times the level of the base period. 
+
+**2. Who Wants the Forecast**
+There are several individuals who could benefit from this forecast. I'll use the example of a risk manager at a delivery company that operates a large amount of vehicles. Car insurance is a significant cost for this company, and every year the risk manager must make rational decisions on how to adjust the company's insurance policy (ie. whether to lock in a multi-year policy or renew annually). If insurance premiums are likely to fall (as they have in 2026), the risk manager would be better off renewing their policy annually and saving her company on insurance costs. If the insurance premium is likely to rise period after period, locking in a multi-year policy at a relatively lower price would be preferred. A forecast of the insurance premium price index 6 to 12 months into the future, along with a range of uncertainty, would help the risk manager make a more educated choice. Obviously, individuals who own cars would benefit from this as well to lower household costs. 
+
+**3. Data Sources**
+The target comes from the BLS (Bureau of Labor Statistics) CPI database downloaded from data.bls.gov. The data is public so I did not need to pay or request for permission to use it. The predictors I included will be sourced from FRED. Additionally, I want to include sources for monthly auto theft data which I can find from the FBI's Uniform Crime Reporting (UCR) database. I will need to check if this is public data or if I need to request permission to use it in this project.
+
+**4. Frequency and sample** 
+The data is monthly and ranges from January 1990 to September 2026 (441 months with 2 missing observations). Values for October and November of 2025 are missing so I will need to fill those values with averages of their adjacent months. I noticed two things which could complicate my evaluation. From March to May of 2020, insurance premiums fell by 16% when insurers were forced to refund premiums due to COVID. I'll need to account for this in my model, but I do not yet know how I would do that. Additionally, insurance premiums rose by about 62% from January 2021 to February 2025 then fell from February to September of 2026 by 5.7%. Models could have trouble predicting this spike and fall so it is definitely something I need to keep in mind when evaluating my model.
+
+**5. Forecast Horizon**
+I will forecast 6 to 12 months into the future which aligns with the needs of the risk manager that I previously mentioned. The forecast will cover March 2027 to September 2027. 
+
+**6. Candidate Predictors**
+Insurers pay out in several cases, such as when a car is damaged in an accident, totaled, or stolen. They then raise premiums to cover the costs of these payouts. The increase is usually realized months later because policies are not renewed immediately and require some approval process. 
+
+The Predictors:
+
+1. The price of used cars (CPI for used cars and trucks, seasonally adjusted, from FRED code: CUSR0000SETA02).
+    When a car is totaled or stolen insurers will pay out the market value of the car.
+
+2. Parts and maintenance costs (CPI for motor vehicle maintenance and repair, seasonally adjusted, from FRED code: CUSR0000SETD, and CPI for motor vehicle parts and equipment, seasonally adjusted, from FRED code: CUSR0000SETC). The greater the bills for these the more insurers will have to payout and the more premiums will hike.
+
+3. Auto theft (as mentioned in the data sources section I will need to check if I can grab this from the FBI or another database). The more cars are stolen, the more insurers will have to payout, and again, premiums will rise as a result.
+
+**7. Time-series plot**
+
+```{r}
+#| echo: false
+#| fig-height: 3
+#| fig-cap: "Car insurance CPI, monthly, January 1990 to September 2026. The gray band marks March-May 2020."
+
+# Read the raw BLS file (the first 11 lines are title rows) and reshape to one row per month
+raw <- read.csv("data/cpi_motor_insurance.csv", skip = 11)
+d <- data.frame(
+  year  = rep(raw[[1]], times = 12),
+  month = rep(1:12, each = nrow(raw)),
+  v     = unlist(raw[, 2:13])
+)
+d$date <- as.Date(sprintf("%d-%02d-01", d$year, d$month))
+d <- d[order(d$date), ]
+d <- d[!is.na(d$v), ]   # drops the empty months (Oct/Nov 2025 and the rest of 2026)
+
+par(mar = c(3, 4, 1, 1))
+plot(d$date, d$v, type = "l", lwd = 1.5, col = "#1f4e79",
+     xlab = "", ylab = "Index, 1982-84 = 100")
+rect(as.Date("2020-03-01"), par("usr")[3], as.Date("2020-06-01"), par("usr")[4],
+     col = rgb(0.5, 0.5, 0.5, 0.3), border = NA)
+```
