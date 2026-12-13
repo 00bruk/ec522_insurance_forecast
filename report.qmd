@@ -1,5 +1,5 @@
 ---
-title: "Where Are Car Insurance Prices Headed? A 6- and 12-Month Forecast"
+title: "Commit or Gamble? A 6 and 12-Month Forecast of Car Insurance Prices"
 subtitle: "EC 522 Forecasting Project"
 author: "Bruk Esayas"
 date: "December 2026"
