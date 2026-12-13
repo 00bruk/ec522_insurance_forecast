@@ -42,7 +42,7 @@ GitHub repo: <https://github.com/00bruk/ec522_insurance_forecast>
 
 # The Forecasting Problem
 
-**Target.** CPI for motor vehicle insurance (BLS series CUUR0000SETE, U.S. city average, not seasonally adjusted, 1982–84 being the base year (=100)). It tracks what a typical household pays for car insurance. In September 2026 it was 846.1, which neabs insurance costs rughly 8.5 times what they did in the 1980s.
+**Target.** CPI for motor vehicle insurance (BLS series CUUR0000SETE, U.S. city average, not seasonally adjusted, 1982–84 being the base year (=100)). It tracks what a typical household pays for car insurance. In September 2026 it was 846.1, which means insurance costs roughly 8.5 times what they did in the 1980s.
 
 **Decision-maker.** A risk manager with a large fleet of cars deciding whether or not to lock in a multi-year policy or to renew annually. If premiums are expected to rise over the next year, locking in a policy now makes the most sense, as it saves his company the most money; if they are expected to fall, renewing annually is the more rational choice.
 
@@ -92,43 +92,41 @@ Monthly changes are persistent: the autocorrelation is 0.47 at lag 1 and still a
 
 ## Predictors
 
-Insurers set the price premium to cover the expected costs of a claim, and they adjust with a lag because policies renew over 6–12 months and rate hikes require approval from the state. So anything that raises claim costs now should show up in the premnium's price later on. I pulled six monthly series from FRED (all seasonally adjusted):
+Insurers set the price premium to cover the expected costs of a claim, and they adjust with a lag because policies renew over 6–12 months and rate hikes require approval from the state. So anything that raises claim costs now should show up in the premium's price later on. I pulled six monthly series from FRED (all seasonally adjusted):
 
-| Predictor | FRED ID | Why it should matter |
-|---|---|---|
-| Used car prices | CUSR0000SETA02 | Insurers pay market value for totaled or stolen cars |
-| New car prices | CUSR0000SETA01 | Same, for newer cars, and raises the value of the whole fleet on the road |
-| Repair & maintenance | CUSR0000SETD | The main cost of collision claims |
-| Parts & equipment | CUSR0000SETC | Replacement parts are a big share of repair bills |
-| Medical care | CPIMEDSL | Injury claims are paid at medical prices |
-| Vehicle miles traveled | TRFVOLUSM227SFWA | More driving means more accidents and claims |
+1. Used car prices (FRED: CUSR0000SETA02). Whenever a car is totaled or stolen, insurance companies pay out equal to its market value, which means more expensive used car prices come with bigger payouts.
+2. New car prices (CUSR0000SETA01). Same concept as used car prices, just for brand new ones. The more expensive the car the more insurers pay out.
+3. Repair/Maintenance (CUSR0000SETD). When it comes to collision claims, repairs are the biggest cost.
+4. Parts and equipment (CUSR0000SETC). Replacement parts are a large share of overall repair bills.
+5. Medical care (CPIMEDSL). Injury claims are paid out at the cost of medical care, so rising medical costs will raise payouts.
+6. Vehicle miles traveled (TRFVOLUSM227SFWA). More driving means more accidents will occur and more claims will be made.
 
-Each predictor enters as its 12-month log change. Real-time availability: the five CPI series are published on the same day as the target, so at the forecast origin the forecaster knows their values for the same month. Vehicle miles traveled comes out later, so it enters with an extra one-month lag. I originally planned to use auto theft data from the FBI, but monthly data isn't publicly available, so I dropped it.
+Each predictor enters as its 12-month logged change. Real-time availability: the 5 CPI series are published on the same day that the target is, so at the forecast origin the forecaster knows their values for that exact month. Vehicle miles traveled comes out after this, so it enters with an extra one-month lag. I originally planned to use auto theft data (FBI data), but I couldn't find reliable monthly data, so I decided it best to drop it.
 
 ```{r}
 #| fig-cap: "Candidate predictors, 12-month percent change."
 include_graphics("figures/fig_predictors.png")
 ```
 
-The predictors moved a lot over the sample. Used car prices jumped about 40% in 2021 during the chip shortage, repair costs rose sharply in 2022–2023, and miles driven collapsed in 2020 before recovering. Insurance prices followed with a lag: the big premium increases came in 2023–2024, after claim costs had already risen. That lag is exactly what the regression model tries to use.
+The predictors moved a lot across the sample. Used car prices jumped ~ 40% in 2021 during the chip shortage, repair costs increased a lot in 2022–2023, and miles driven fell in 2020 before recovering a bit. Insurance prices followed with a lag: the big premium increases came in 2023–2024, after claim costs had already risen. That lag is exactly what the regression attempts to use.
 
 # Models
 
 I compare five models. All are re-estimated at every forecast origin.
 
-1. **Random walk with drift (benchmark).** Next year's log price = today's log price + the average monthly change so far. It's the natural bar for a trending price index: "prices keep growing at their usual rate." The drift is the sample mean of monthly log changes.
-2. **ETS (exponential smoothing).** Forecasts are a weighted average of past values, with more weight on recent months, plus a smoothed trend. Good at following a series whose growth rate drifts over time. The model form (error, trend, and seasonal type) is picked by AICc, and the smoothing parameters are estimated by maximum likelihood.
-3. **ARIMA.** Models the log change as depending on its own recent past and past shocks. Given how persistent insurance inflation is (Figure 4), this should help. The orders are picked by AICc using `ARIMA()` in fable, and the coefficients are estimated by maximum likelihood.
-4. **ETS + ARIMA combination.** A simple average of the two forecasts. Combinations tend to beat their parts because the models make different mistakes, and averaging cancels some of them out. No extra parameters to estimate.
-5. **Regression with predictors (direct).** For each horizon h, I regress the h-month-ahead log change in the insurance CPI on its own 12-month change and the 12-month changes in the six predictors, all measured at the forecast origin. Fitting a separate regression for each horizon means I never have to forecast the predictors themselves. Estimated by OLS on all data available at the origin; the intervals assume normal errors with the regression's residual standard deviation.
+1. **Random walk with drift (benchmark)** - Takes today's price and adds the average monthly change so far. This basically assumes prices will keep growing at their usual rate, which makes it a baseline for a trending price index. The drift is the average monthly log change in the sample.
+2. **ETS (exponential smoothing)** - A weighted average of past values which puts more of the weight on recent months, plus some trend. This works particularly well when the growth rate shifts with time. Model type is picked by AICc and the parameters are estimated by maximum likelihood.
+3. **ARIMA** - Predicts the monthly change using its own recent changes and past shocks. Since insurance inflation is pretty persistent (see Figure 4), this should help. The orders are picked by AICc using `ARIMA()` (in fable). 
+4. **ETS + ARIMA combination** - The average of the two ETS and ARIMA forecasts. The two models can make different mistakes, so averaging them can cancel a bit of those out. 
+5. **Regression with predictors (direct)** - For each horizon (6,12 months), I regress the future change in insurance prices on its own 12-month change and the 12-month changes in the 6 predictors, all measured at the forecast origin. Running another, separate regression for each horizon means there is no need to forecast the predictors themselves. Estimated via OLS, normally distributed errors for the intervals.
 
 # Evaluation
 
 ## Design
 
-I use an expanding window TS-CV. The first forecast origin is June 2018, and each origin after that adds one month to the training data. I chose expanding over rolling because insurance pricing hasn't had an obvious structural break that would make old data useless, and more data helps pin down the long-run trend. Forecasts are evaluated at h = 6 and h = 12, the same horizons as the final forecast. The evaluation targets run from December 2018 (h = 6) or June 2019 (h = 12) through September 2026, which covers about the last 20% of the sample and includes the 2022–24 spike and the 2026 decline.
+I use an expanding window TS-CV. The first forecast origin is June of 2018, and each origin after that adds a month to the training data. I didn't use rolling because insurance pricing hasn't had an obvious structural break that would make old data useless, and more data helps pin down the long-run trend. Forecasts are evaluated at h = 6,12 (same horizons as the final forecast). The evaluation targets run from December 2018 (h = 6) or June 2019 (h = 12) through September 2026. This covers about the last 20% of our sample and includes the 2022–2024 spike and the decline in 2026.
 
-Point forecasts are scored with RMSE and MAE (in percent). Intervals are scored with the coverage of the 80% and 95% intervals (should be close to 0.80 and 0.95) and the Winkler score for the 80% interval (interval width plus a penalty when the actual value falls outside; lower is better).
+Point forecasts are scored with RMSE and MAE (in %). Intervals are scored with the coverage of the 80% and 95% intervals (should be close to 0.80 and 0.95) and the Winkler score for the 80% interval (interval width plus a penalty when the actual value falls outside; lower is better).
 
 ## Results
 
@@ -139,16 +137,16 @@ acc |>
   kable(digits = 2, caption = "TS-CV accuracy (errors in %). Sorted by RMSE within each horizon.")
 ```
 
-The regression with predictors is the best model at both horizons on RMSE and MAE. At 6 months its RMSE is 3.4% versus 4.4% for the random walk benchmark, and at 12 months it's 6.5% versus 7.9%. ETS, ARIMA, and their combination all land in between, only slightly better than the benchmark.
+The regression with predictors is the best model at both horizons on both RMSE and MAE. At 6 months its RMSE is 3.4% vs 4.4% on the random walk benchmark, and at 12 months it's 6.5% versus 7.9%. ETS and ARIMA (and their combination) all land in between, only a bit better than the benchmark.
 
-The interval results are the weak spot for every model. The 80% intervals only contained the actual value 15–40% of the time, far below 80%. All the models were trained mostly on a calm period (2–8% annual increases) and then hit the biggest premium surge in decades, so their stated uncertainty was much too small. The regression's 12-month intervals were the worst calibrated (15% coverage), even though its point forecasts were the most accurate.
+The weak spots for every model are the interval results. The 80% intervals contained the actual value (only) 15–40% of the time, significantly lower than 80%. All the models were trained mostly on a calm period (2–5% annual increases) and then hit the biggest surge in the premium in decades, so their stated uncertainty was way too small. The regression's 12-month intervals were the worst calibrated (15% coverage) despite its point forecasts being the most accurate.
 
 ```{r}
 #| fig-cap: "Forecast errors over the evaluation period (actual minus forecast, %)."
 include_graphics("figures/fig_cv_errors.png")
 ```
 
-The errors show what happened: every model under-predicted throughout 2022–2024 (large positive errors) as premiums surged, and then over-predicted in 2026 once prices started falling. No model saw the turning points coming.
+The errors show what occured: every model under predicts throughout 2022 to 2024 (huge, positive errors) as premiums increased, and then over predicts from mid-2025 when prices started falling. No model saw the turning points coming, and it affected the prediction.
 
 ## Is the best model significantly better than the benchmark?
 
@@ -159,11 +157,11 @@ dm |>
   kable(digits = 3, caption = "Diebold-Mariano test: best model vs. random walk with drift (squared error loss).")
 ```
 
-The regression beats the benchmark in-sample, but the difference is not statistically significant (p = 0.19 at 6 months, p = 0.46 at 12 months). With only about 90 overlapping forecasts dominated by a single surge-and-decline episode, the test doesn't have much power. So the regression is the best choice on the evidence we have, but I can't rule out that its edge is luck.
+The regression beats the benchmark in the TS-CV, but the difference is not of significance (p =0.19 at 6 months, p =0.46 at 12 months). With only about 90 overlapping forecasts dominated by a single surge (followed by decline) point, the test doesn't have much power. So the regression is the best choice on the evidence we have, but I can't rule out that it's just due to luck.
 
 # Final Forecast
 
-I re-estimated every model on the full sample (January 1990 – September 2026) and forecast to March and September 2027. The preferred model is the one with the lowest 12-month RMSE in the TS-CV: the regression with predictors.
+I re-estimated each of the models on the full sample (January 1990 through September 2026) and forecast up to March and September 2027. The preferred model is the one that has the lowest 12-month RMSE in the TS-CV: that is the regression with predictors.
 
 ```{r}
 fin$final |>
@@ -180,11 +178,13 @@ fin$final |>
 include_graphics("figures/fig_forecast.png")
 ```
 
-The model expects the index to bottom out around March 2027 at about 844, essentially unchanged from September 2026, and then rise about 1% to 854 by September 2027. The path reflects the model balancing the recent decline in insurance prices (the 12-month change is currently −5%) against the cost of claims, which drives premiums over the longer run.
+The model expects the index to flatten out around March 2027 at about 844, basically the same from September 2026, and then rise about 1% to 854 by September of 2027. The path reflects the model balancing the recent decline in insurance prices ( 12-month change is currently down about 5%) set against the cost of claims, which drives premium prices in the long run.
 
-The intervals shown are the model's own, and the evaluation showed they are too narrow. Based on the TS-CV errors (12-month RMSE of 6.5%), a realistic 80% range for September 2027 is roughly ±8% around the forecast, about 785 to 925.
+However, not every model agrees: ETS and ARIMA expect the price to keep falling (2–6% lower by September 2027), while the random walk expects ~ a 4% rise (Table 4). The regression lands in the middle, so think of the forecast as being about flat rather than exact numerical value.
 
-**What this means for the risk manager.** The forecast points to flat-to-slightly-rising premiums, not another surge. That favors renewing annually: there's no strong reason to lock in a multi-year policy at today's prices, which are still near record highs. However, the uncertainty is large and the main risk is on the upside (the last time claim costs rose, premiums jumped 60%). A reasonable approach is to renew annually but watch used car and repair prices; if they start climbing again, that's the signal to lock in.
+The intervals shown are the model's, and the evaluation showed they are much too narrow. Based on the TS-CV errors (12-month RMSE = 6.5%), a realistic 80% range for September 2027 is roughly +/-8% around the forecast (roughly 785 to 925).
+
+**What this means for our risk manager** Premiums look like they'll stay flat or creep up a bit instead of surging again. So there's no rush to lock in a multi-year policy at today's near-record prices, and renewing annually would make more sense in this enviornment. The catch is that if claim costs start climbing again, premiums could follow very fast (ie. the 60% jump). So renew annually, but keep an eye on used car and repair prices. If those start heating up, that's the cue to look to lock in a multi-period policy quick.
 
 \newpage
 
@@ -216,4 +216,4 @@ include_graphics("figures/fig_stl.png")
 
 ## Reproducing the results
 
-See the README in the GitHub repository. `01_get_data.R` pulls the predictors from FRED once and saves them to `data/`; `02_analysis.R` reads only the saved files and produces every figure and table; `report.qmd` renders this PDF.
+Everything needed to rerun this is in my GitHub repo, and the README walks through it. 01_get_data.R pulls the predictors from FRED and saves them to the data folder. 02_analysis.R uses the saved files to make all the figures and tables.
